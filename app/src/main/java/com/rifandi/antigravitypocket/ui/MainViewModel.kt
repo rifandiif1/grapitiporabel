@@ -2,17 +2,23 @@ package com.rifandi.antigravitypocket.ui
 
 import android.app.Application
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rifandi.antigravitypocket.data.GitHubContentItem
 import com.rifandi.antigravitypocket.data.GitHubRepo
+import com.rifandi.antigravitypocket.network.AppUpdater
 import com.rifandi.antigravitypocket.network.GitHubClient
+import com.rifandi.antigravitypocket.network.UpdateInfo
 import kotlinx.coroutines.launch
+import java.io.File
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val gitHubClient = GitHubClient()
+    private val appUpdater = AppUpdater()
 
     var githubUsername by mutableStateOf("rifandiif1")
         private set
@@ -33,8 +39,94 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     var repoMessage by mutableStateOf<String?>(null)
         private set
 
+    // In-App Updater state
+    var updateInfo by mutableStateOf<UpdateInfo?>(null)
+        private set
+    var showUpdateDialog by mutableStateOf(false)
+        private set
+    var isCheckingUpdate by mutableStateOf(false)
+        private set
+    var isDownloadingUpdate by mutableStateOf(false)
+        private set
+    var downloadProgress by mutableFloatStateOf(0f)
+        private set
+    var downloadedBytes by mutableLongStateOf(0L)
+        private set
+    var totalDownloadBytes by mutableLongStateOf(0L)
+        private set
+    var updateError by mutableStateOf<String?>(null)
+        private set
+
     init {
         loadRepos("rifandiif1")
+        checkForUpdates(autoOpenIfNewer = true)
+    }
+
+    fun openUpdaterDialog() {
+        showUpdateDialog = true
+        if (updateInfo == null && !isCheckingUpdate) {
+            checkForUpdates(autoOpenIfNewer = false)
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        if (!isDownloadingUpdate) {
+            showUpdateDialog = false
+        }
+    }
+
+    fun checkForUpdates(autoOpenIfNewer: Boolean = false) {
+        isCheckingUpdate = true
+        updateError = null
+        viewModelScope.launch {
+            appUpdater.checkLatestRelease()
+                .onSuccess { info ->
+                    updateInfo = info
+                    if (autoOpenIfNewer && info.isNewer) {
+                        showUpdateDialog = true
+                    }
+                }
+                .onFailure { err ->
+                    if (!autoOpenIfNewer) {
+                        updateError = err.message ?: "Gagal memeriksa pembaruan."
+                    }
+                }
+            isCheckingUpdate = false
+        }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val info = updateInfo ?: return
+        if (isDownloadingUpdate) return
+
+        isDownloadingUpdate = true
+        updateError = null
+        downloadProgress = 0f
+        downloadedBytes = 0L
+        totalDownloadBytes = info.sizeBytes
+
+        val destFile = File(getApplication<Application>().cacheDir, "antigravity-update.apk")
+
+        viewModelScope.launch {
+            appUpdater.downloadApkMultiThread(
+                url = info.downloadUrl,
+                destFile = destFile,
+                threads = 4,
+                onProgress = { dl, total ->
+                    downloadedBytes = dl
+                    totalDownloadBytes = total
+                    if (total > 0) {
+                        downloadProgress = (dl.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                    }
+                }
+            ).onSuccess { apkFile ->
+                isDownloadingUpdate = false
+                appUpdater.installApk(getApplication(), apkFile)
+            }.onFailure { err ->
+                isDownloadingUpdate = false
+                updateError = err.message ?: "Gagal mengunduh update."
+            }
+        }
     }
 
     fun loadRepos(username: String = githubUsername) {

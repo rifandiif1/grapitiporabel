@@ -7,9 +7,12 @@ on:
       - master
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
-    name: Build Debug APK
+    name: Build & Release APK
     runs-on: ubuntu-latest
 
     steps:
@@ -36,3 +39,15 @@ jobs:
           name: AntigravityPocket-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Antigravity Pocket v1.0.${{ github.run_number }}
+          body: |
+            Rilis otomatis Antigravity Pocket v1.0.${{ github.run_number }} (Build #${{ github.run_number }}).
+            Mendukung in-app multi-download update langsung dari aplikasi.
+          make_latest: "true"
+          files: |
+            app/build/outputs/apk/debug/app-debug.apk
